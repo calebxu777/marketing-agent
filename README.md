@@ -130,3 +130,21 @@ A streamlined prediction endpoint that takes a flat JSON prompt and optional ima
   ```bash
   docker logs -f fastapi-molmo-server
   ```
+
+---
+
+## Querying from Another Computer (e.g., a friend's house)
+
+Because the VM is hosted publicly on GCP and exposed via the standard HTTP Port **`80`**, any computer in the world with an internet connection can use this API.
+
+### Steps:
+1. Copy the **`query_client.py`** file to the target computer.
+2. Open a terminal on the target computer and install the requests library:
+   ```bash
+   pip install requests
+   ```
+3. Run the query script pointing to your VM's public IP address:
+   ```bash
+   python query_client.py --host 34.130.225.156 --port 80 --image "screenshot.png" --prompt "Go to the search bar"
+   ```
+
