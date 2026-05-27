@@ -1,136 +1,34 @@
-# MolmoWeb-8B Serving on GCP VM using SGLang
+# MolmoWeb-8B Serving on GCP VM (FastAPI + PyTorch GPU)
 
-This directory contains everything you need to easily deploy, serve, and query the **MolmoWeb-8B** multimodal model on your GCP VM using **SGLang**. 
+This directory contains the custom **FastAPI + PyTorch** serving stack to deploy, run, and query the **MolmoWeb-8B** multimodal model (a state-of-the-art vision-language model for browser automation) on your GCP VM under GPU acceleration.
 
-## Files Included
-
-1. **`setup_vm.sh`**: Automates installing NVIDIA Drivers, Docker CE, and the NVIDIA Container Toolkit on your Ubuntu 24.04 VM.
-2. **`start_sglang.sh`**: Runs SGLang serving `allenai/MolmoWeb-8B` inside Docker under GPU acceleration with optimal memory mapping.
-3. **`query_client.py`**: A clean, zero-dependency Python script to call your API with custom prompts and local/remote images.
+By hosting using standard PyTorch in a custom GPU-enabled Docker container, we bypass the lack of native support in SGLang for the new `Molmo2` architecture while providing a standard **OpenAI-compatible** API endpoint and high-performance **direct output** endpoints for downstream integrations.
 
 ---
 
-## Step-by-Step Deployment Guide
+## Files Deployed on the VM
 
-### Step 1: Upload this Folder to Your VM
-From your **local computer**, run the following `gcloud` command to copy this entire directory to your GCP VM instance:
-
-```bash
-# Upload to your VM in the 'northamerica-northeast2-b' zone
-gcloud compute scp --recurse "c:\Users\Rita\Desktop\marketing_agent" instance-20260527-005715:~/marketing_agent --zone=northamerica-northeast2-b
-```
-*(If your instance is located in a different zone like `us-central1-c`, simply update the `--zone` argument accordingly).*
-
----
-
-### Step 2: Connect to Your VM via SSH
-Connect to your VM using the Google Cloud SDK:
-
-```bash
-gcloud compute ssh instance-20260527-005715 --zone=northamerica-northeast2-b
-```
+1. **`serve_molmo.py`**: FastAPI serving script containing:
+   - standard OpenAI-compatible `/v1/chat/completions` endpoint.
+   - direct `GET /get_output` endpoint to fetch the raw text string of the most recent inference.
+   - direct `POST /get_output` simplified endpoint to execute flat, wrapper-free model queries.
+2. **`patch_molmo.py`**: Surgical patcher that automatically patches Hugging Face's `processing_molmo2.py` at runtime to fix the `TypeError` keyword argument validation bug.
+3. **`Dockerfile`**: Builds a CUDA-enabled Python environment using `pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime`.
+4. **`start_fastapi.sh`**: Automated deployment orchestrator that builds the Docker image and launches the server on host Port **`80`** (HTTP), mounting host directory `~/.cache/huggingface` to persist cached weights.
+5. **`query_client.py`**: Local python utility client to query the OpenAI-compatible endpoint with custom prompts and screenshots.
 
 ---
 
-### Step 3: Run the VM Setup Script
-Once logged into the VM, navigate to the folder, make the scripts executable, and run the system configuration:
+## Direct HTTP Endpoint Documentation
 
-```bash
-cd ~/marketing_agent
-chmod +x setup_vm.sh start_sglang.sh
+Your server runs on public IP **`34.130.225.156`** on Port **`80`** (no GCP firewall configuration needed since standard HTTP is pre-authorized).
 
-# Run the setup script to install NVIDIA drivers, Docker, and Container Toolkit
-./setup_vm.sh
-```
-
-> [!WARNING]
-> **REBOOT REQUIRED:** 
-> Once `./setup_vm.sh` completes successfully, you **must reboot the VM** to load the newly installed GPU drivers.
-> Run the following command:
-> ```bash
-> sudo reboot
-> ```
-> Wait a minute, reconnect via SSH (`gcloud compute ssh instance-20260527-005715 ...`), and check the GPU status by running:
-> ```bash
-> nvidia-smi
-> ```
-> You should see your **NVIDIA L4** GPU listed and working!
-
----
-
-### Step 4: Configure the Port & Firewall (Choose Option A or B)
-
-SGLang needs an open port to accept external connections. Your VM has an external IP of `34.130.225.156`.
-
-#### Option A: Serve on Port 80 (Easiest - No Firewall Config Needed)
-Since your VM already has **HTTP traffic allowed** (Port 80 is open), you can serve the model directly on Port 80.
-1. Open `start_sglang.sh` on your VM (e.g. using `nano start_sglang.sh`).
-2. Edit `HOST_PORT="30000"` to `HOST_PORT="80"`.
-3. Save and close. SGLang will run inside Docker and bind directly to the open port 80.
-
-#### Option B: Serve on Port 30000 (Standard)
-If you prefer SGLang's default port, you must tell GCP to open Port 30000:
-1. Run the following command on your **local computer** (not inside the VM) to create a firewall rule allowing TCP ingress on port 30000:
-   ```bash
-   gcloud compute firewall-rules create sglang-allow-30000 \
-       --direction=INGRESS \
-       --priority=1000 \
-       --network=default \
-       --action=ALLOW \
-       --rules=tcp:30000 \
-       --source-ranges=0.0.0.0/0
-   ```
-
----
-
-### Step 5: Launch SGLang
-Inside your VM SSH session, run the launch script:
-
-```bash
-cd ~/marketing_agent
-./start_sglang.sh
-```
-
-To watch the container download the model weights (~16GB) and start the server, follow the Docker logs:
-```bash
-docker logs -f sglang-molmo-server
-```
-*(Wait until you see messages indicating the SGLang server is running and listening on port 30000/80).*
-
----
-
-## How to Query Your New API Endpoint
-
-You can now inject prompt text and images to your served model using the Python client or raw `curl` commands.
-
-### 1. Using the Python Client (Recommended)
-On your **local computer**, run the query client. It will automatically convert local images to base64 or pass remote image URLs directly to SGLang.
-
-First, ensure you have the `requests` library:
-```bash
-pip install requests
-```
-
-#### Example A: Describe a Local Screenshot
-```bash
-python query_client.py --host 34.130.225.156 --port 30000 --image "c:\path\to\your\screenshot.png" --prompt "What is the primary action button in this screenshot?"
-```
-
-#### Example B: Describe an Online Image
-```bash
-python query_client.py --host 34.130.225.156 --port 30000 --image "https://images.unsplash.com/photo-1546069901-ba9599a7e63c" --prompt "Describe the food elements shown in this picture."
-```
-*(Note: If you used **Option A** to map SGLang to Port 80, change `--port 30000` to `--port 80` in the commands above).*
-
----
-
-### 2. Using raw `curl` (Command Line)
-You can also use a standard HTTP request. For images, we pass a public image URL:
-
-```bash
-curl -X POST "http://34.130.225.156:30000/v1/chat/completions" \
-  -H "Content-Type: application/json" \
-  -d '{
+### 1. OpenAI Chat Completions Specification (`POST /v1/chat/completions`)
+Matches standard OpenAI endpoint payload formats.
+* **URL**: `POST http://34.130.225.156/v1/chat/completions`
+* **JSON Payload**:
+  ```json
+  {
     "model": "allenai/MolmoWeb-8B",
     "messages": [
       {
@@ -138,18 +36,97 @@ curl -X POST "http://34.130.225.156:30000/v1/chat/completions" \
         "content": [
           {
             "type": "text",
-            "text": "What is in this picture?"
+            "text": "Go to the search bar"
           },
           {
             "type": "image_url",
             "image_url": {
-              "url": "https://images.unsplash.com/photo-1546069901-ba9599a7e63c"
+              "url": "data:image/png;base64,iVBORw0KGgoAAAANSUh..."
             }
           }
         ]
       }
     ],
     "temperature": 0.2,
-    "max_tokens": 300
-  }'
-```
+    "max_tokens": 500
+  }
+  ```
+* **JSON Response**:
+  ```json
+  {
+    "id": "chatcmpl-a90104...",
+    "object": "chat.completion",
+    "created": 1716781283,
+    "model": "allenai/MolmoWeb-8B",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": " and type in 'Python'... <action_json>"
+        },
+        "finish_reason": "stop"
+      }
+    ]
+  }
+  ```
+
+---
+
+### 2. Fetch Latest Inference (`GET /get_output`)
+Returns the raw text/action output of the **most recent** inference processed by the server. Highly useful for polling or grabbing results in a downstream pipeline.
+* **URL**: `GET http://34.130.225.156/get_output`
+* **JSON Response**:
+  ```json
+  {
+    "output": " and type in 'Python' to find relevant courses or documentation. Use the search bar to look for 'Python' to see if there are any specific results or suggestions that appear. This will help you navigate to the Python programming language page.\", \"action\": {\"name\": \"click\", \"x\": 49.8, \"y\": 5.4, \"Wikipedia: Python (programming language)\"}}"
+  }
+  ```
+* **Command Line Example**:
+  ```powershell
+  curl.exe -i http://34.130.225.156/get_output
+  ```
+
+---
+
+### 3. Simplified Direct Inference (`POST /get_output`)
+A streamlined prediction endpoint that takes a flat JSON prompt and optional image, runs GPU inference, updates the global state, and returns the raw output string directly (bypassing OpenAI nesting schemas).
+* **URL**: `POST http://34.130.225.156/get_output`
+* **Headers**: `Content-Type: application/json`
+* **JSON Payload**:
+  ```json
+  {
+    "prompt": "Go to the search bar",
+    "image": "data:image/png;base64,...",  // Optional base64 or public HTTP URL
+    "temperature": 0.2,                   // Optional
+    "max_tokens": 500                    // Optional
+  }
+  ```
+* **JSON Response**:
+  ```json
+  {
+    "output": " and type in 'Python' to find... <action_json>"
+  }
+  ```
+* **Python Example**:
+  ```python
+  import requests
+
+  payload = {
+      "prompt": "Go to the search bar"
+  }
+  response = requests.post("http://34.130.225.156/get_output", json=payload)
+  print(response.json()["output"])
+  ```
+
+---
+
+## System Status & GPU Allocation
+
+- **GPU Requirement**: NVIDIA L4 (24GB VRAM). The server loads the weights in `bfloat16` precision, occupying **`~16.7 GB`** of VRAM, leaving ~8GB of memory headroom for active batching and token generation.
+- **Port Mapping**: Container internal port `30000` is mapped to host External Port `80` inside `start_fastapi.sh`.
+- **Health Check**: `GET http://34.130.225.156/health` returns `"OK"` when server model is fully initialized and active on GPU.
+- **System Monitoring**: To view model loading status or execution logs on the VM:
+  ```bash
+  docker logs -f fastapi-molmo-server
+  ```
