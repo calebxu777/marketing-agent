@@ -1,0 +1,29 @@
+# Credentials and Secrets
+ins_credentials.sh
+credentials.sh
+credentials.json
+.env
+
+# Playwright Persistent Profiles (Contains active login cookies & sessions!)
+instagram_profile/
+user_data_profile/
+
+# Generated Competitor Screenshots
+competitor_posts/
+
+# Virtual Environments
+mkt/
+venv/
+.venv/
+env/
+
+# Python caching
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache/
+
+# OS specific files
+.DS_Store
+Thumbs.db
