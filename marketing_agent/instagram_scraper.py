@@ -85,7 +85,42 @@ def execute_login(page):
     print("[SUCCESS] Logged in successfully!")
 
 
-def run_scraper(competitor_name, mode):
+def scroll_to_load_posts(page, selector, target_count):
+    """
+    Scrolls the page down repeatedly to lazy-load older historical posts
+    until at least `target_count` post elements are loaded, or we hit the end of the feed.
+    """
+    print(f"[INFO] Initializing dynamic scrolling loader for target count: {target_count}...")
+    
+    last_height = page.evaluate("document.body.scrollHeight")
+    no_change_count = 0
+    
+    while True:
+        posts = page.locator(selector)
+        current_count = posts.count()
+        print(f"[INFO] Current loaded posts count: {current_count}/{target_count}")
+        
+        if current_count >= target_count:
+            print(f"[SUCCESS] Loaded sufficient posts: {current_count} matches.")
+            return
+            
+        # Scroll page down
+        page.keyboard.press("PageDown")
+        time.sleep(2.0)
+        
+        new_height = page.evaluate("document.body.scrollHeight")
+        if new_height == last_height:
+            no_change_count += 1
+            if no_change_count >= 3:
+                # Reached the absolute bottom of the feed
+                print("[INFO] Reached the end of the Instagram feed. Stopping scroll.")
+                return
+        else:
+            no_change_count = 0
+            last_height = new_height
+
+
+def run_scraper(competitor_name, mode, target_count=3):
     """
     Runs the full end-to-end scraper process.
     """
@@ -145,7 +180,7 @@ def run_scraper(competitor_name, mode):
             # Check for generic warning popups on page load
             dismiss_popups(page)
 
-            # 3. Post Selection & Capturing Loop (Top 3 Posts)
+            # 3. Post Selection & Capturing Loop
             # Try multiple selectors for maximum robustness across responsive layout shifts
             post_selectors = [
                 'a[href*="/p/"]',
@@ -156,6 +191,7 @@ def run_scraper(competitor_name, mode):
             
             posts = None
             total_found = 0
+            resolved_selector = None
             for sel in post_selectors:
                 try:
                     print(f"[INFO] Trying post selector: '{sel}'...")
@@ -164,15 +200,23 @@ def run_scraper(competitor_name, mode):
                     total_found = posts.count()
                     if total_found > 0:
                         print(f"[SUCCESS] Matches found with selector '{sel}': {total_found}")
+                        resolved_selector = sel
                         break
                 except Exception:
                     pass
             
-            if total_found == 0 or posts is None:
+            if total_found == 0 or posts is None or resolved_selector is None:
                 raise ValueError("No post elements could be located on the page using any known selectors.")
 
-            # Run iterations on the top 3 posts
-            num_posts_to_scrape = min(total_found, 3)
+            # Trigger infinite scroll loader if we need more posts than currently visible
+            if total_found < target_count:
+                scroll_to_load_posts(page, resolved_selector, target_count)
+                # Re-evaluate final post selectors and count
+                posts = page.locator(resolved_selector)
+                total_found = posts.count()
+
+            # Run iterations on the target count
+            num_posts_to_scrape = min(total_found, target_count)
             for i in range(num_posts_to_scrape):
                 print(f"\n[ACTION] [Scraping Post {i+1} of {num_posts_to_scrape}]")
                 target_post = posts.nth(i)
@@ -220,7 +264,7 @@ def run_scraper(competitor_name, mode):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Scrape the top 3 competitor posts from Instagram automatically."
+        description="Scrape competitor posts from Instagram automatically with dynamic scrolling."
     )
     parser.add_argument(
         "--competitor", 
@@ -235,12 +279,19 @@ def main():
         default="head",
         help="Browser mode: 'head' (visible headed window) or 'headless' (silent)"
     )
+    parser.add_argument(
+        "--count", 
+        type=int, 
+        default=3,
+        help="Number of competitor posts to harvest (default: 3)"
+    )
 
     args = parser.parse_args()
 
     run_scraper(
         competitor_name=args.competitor,
-        mode=args.mode
+        mode=args.mode,
+        target_count=args.count
     )
 
 
