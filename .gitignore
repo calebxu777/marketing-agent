@@ -1,0 +1,11 @@
+# Parent-level ignore rules
+ins_credentials.sh
+credentials.sh
+credentials.json
+.env
+
+# Subdirectory ignores
+marketing_agent/instagram_profile/
+marketing_agent/competitor_posts/
+mkt/
+__pycache__/
